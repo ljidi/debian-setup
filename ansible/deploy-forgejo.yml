@@ -1,0 +1,524 @@
+---
+- ansible.builtin.import_playbook: discover-debian-podman-vm.yml
+
+- name: Deploy Forgejo and PostgreSQL on the Debian VM
+  hosts: debian_podman_vm
+  become: true
+  gather_facts: false
+
+  vars:
+    forgejo_environment_file: /etc/forgejo/forgejo.env
+    forgejo_database_password_file: /etc/forgejo/postgres-password
+    forgejo_admin_password_file: /etc/forgejo/admin-password
+    forgejo_admin_token_file: /etc/forgejo/admin-api-token
+    forgejo_runner_secret_directory: /var/lib/forgejo/runner-bootstrap
+    forgejo_runner_secret_file: /var/lib/forgejo/runner-bootstrap/secret
+    forgejo_runner_uuid_file: /etc/forgejo/runner-uuid
+    forgejo_storage_directory: /var/lib/forgejo
+    forgejo_admin_username: forgejo-admin
+    forgejo_admin_email: forgejo-admin@localhost.localdomain
+    forgejo_repository_name: infrastructure
+
+  tasks:
+    - name: Wait for SSH and cloud-init provisioning
+      ansible.builtin.wait_for_connection:
+        timeout: 1800
+
+    - name: Wait for cloud-init package installation to finish
+      ansible.builtin.command:
+        argv:
+          - cloud-init
+          - status
+          - --wait
+      changed_when: false
+
+    - name: Install Podman and Ansible prerequisites
+      ansible.builtin.apt:
+        name:
+          - ansible
+          - ca-certificates
+          - openssl
+          - podman
+          - python3
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure the Quadlet system directory exists
+      ansible.builtin.file:
+        path: /etc/containers/systemd
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create Forgejo configuration directory
+      ansible.builtin.file:
+        path: /etc/forgejo
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create Forgejo PostgreSQL data directory
+      ansible.builtin.file:
+        path: "{{ forgejo_storage_directory }}/postgres"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create Forgejo application data directory
+      ansible.builtin.file:
+        path: "{{ forgejo_storage_directory }}/data"
+        state: directory
+        owner: "1000"
+        group: "1000"
+        mode: "0750"
+
+    - name: Create the runner registration secret directory
+      ansible.builtin.file:
+        path: "{{ forgejo_runner_secret_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Check whether the Forgejo database password exists
+      ansible.builtin.stat:
+        path: "{{ forgejo_database_password_file }}"
+      register: forgejo_database_password_stat
+
+    - name: Generate the Forgejo database password
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - rand
+          - -hex
+          - "32"
+      register: forgejo_database_password_generated
+      changed_when: false
+      no_log: true
+      when: not forgejo_database_password_stat.stat.exists
+
+    - name: Store the Forgejo database password
+      ansible.builtin.copy:
+        dest: "{{ forgejo_database_password_file }}"
+        content: "{{ forgejo_database_password_generated.stdout }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: not forgejo_database_password_stat.stat.exists
+
+    - name: Check whether the Forgejo administrator password exists
+      ansible.builtin.stat:
+        path: "{{ forgejo_admin_password_file }}"
+      register: forgejo_admin_password_stat
+
+    - name: Generate the Forgejo administrator password
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - rand
+          - -base64
+          - "36"
+      register: forgejo_admin_password_generated
+      changed_when: false
+      no_log: true
+      when: not forgejo_admin_password_stat.stat.exists
+
+    - name: Store the Forgejo administrator password
+      ansible.builtin.copy:
+        dest: "{{ forgejo_admin_password_file }}"
+        content: "{{ forgejo_admin_password_generated.stdout }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: not forgejo_admin_password_stat.stat.exists
+
+    - name: Check whether the Forgejo API token exists
+      ansible.builtin.stat:
+        path: "{{ forgejo_admin_token_file }}"
+      register: forgejo_admin_token_stat
+
+    - name: Check whether the offline runner secret exists
+      ansible.builtin.stat:
+        path: "{{ forgejo_runner_secret_file }}"
+      register: forgejo_runner_secret_stat
+
+    - name: Read the persistent Forgejo database password
+      ansible.builtin.slurp:
+        src: "{{ forgejo_database_password_file }}"
+      register: forgejo_database_password_contents
+      no_log: true
+
+    - name: Configure Forgejo and PostgreSQL
+      ansible.builtin.copy:
+        dest: "{{ forgejo_environment_file }}"
+        content: |
+          POSTGRES_DB=forgejo
+          POSTGRES_USER=forgejo
+          POSTGRES_PASSWORD={{ forgejo_database_password_contents.content | b64decode | trim }}
+          FORGEJO__database__DB_TYPE=postgres
+          FORGEJO__database__HOST=127.0.0.1:5432
+          FORGEJO__database__NAME=forgejo
+          FORGEJO__database__USER=forgejo
+          FORGEJO__database__PASSWD={{ forgejo_database_password_contents.content | b64decode | trim }}
+          FORGEJO__server__ROOT_URL=http://{{ ansible_host }}:3000/
+          FORGEJO__server__SSH_DOMAIN={{ ansible_host }}
+          FORGEJO__server__SSH_PORT=2222
+          FORGEJO__server__HTTP_PORT=3000
+          FORGEJO__security__INSTALL_LOCK=true
+          FORGEJO__service__DISABLE_REGISTRATION=true
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart Forgejo application
+
+    - name: Define the Forgejo Podman pod
+      ansible.builtin.copy:
+        dest: /etc/containers/systemd/forgejo.pod
+        content: |
+          [Unit]
+          Description=Forgejo pod
+          Wants=network-online.target
+          After=network-online.target
+
+          [Pod]
+          PodName=forgejo
+          PublishPort=3000:3000
+          PublishPort=2222:22
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Forgejo application
+
+    - name: Define the Forgejo PostgreSQL container
+      ansible.builtin.copy:
+        dest: /etc/containers/systemd/forgejo-db.container
+        content: |
+          [Unit]
+          Description=Forgejo PostgreSQL database
+          After=forgejo-pod.service
+          Requires=forgejo-pod.service
+
+          [Container]
+          ContainerName=forgejo-postgres
+          Image=docker.io/library/postgres:17
+          Pod=forgejo.pod
+          EnvironmentFile={{ forgejo_environment_file }}
+          Volume={{ forgejo_storage_directory }}/postgres:/var/lib/postgresql/data:Z
+
+          [Service]
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Forgejo database
+
+    - name: Define the Forgejo application container
+      ansible.builtin.copy:
+        dest: /etc/containers/systemd/forgejo-app.container
+        content: |
+          [Unit]
+          Description=Forgejo application
+          After=forgejo-db.service
+          Requires=forgejo-db.service
+
+          [Container]
+          ContainerName=forgejo
+          Image=codeberg.org/forgejo/forgejo:17
+          Pod=forgejo.pod
+          Environment=USER_UID=1000
+          Environment=USER_GID=1000
+          EnvironmentFile={{ forgejo_environment_file }}
+          Volume={{ forgejo_runner_secret_directory }}:/run/forgejo-runner:ro,Z
+          Volume={{ forgejo_storage_directory }}/data:/data:Z
+
+          [Service]
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Forgejo application
+
+    - name: Start the Forgejo pod
+      ansible.builtin.systemd_service:
+        name: forgejo-pod.service
+        state: started
+        daemon_reload: true
+
+    - name: Start the Forgejo PostgreSQL container
+      ansible.builtin.systemd_service:
+        name: forgejo-db.service
+        state: started
+
+    - name: Start the Forgejo application container
+      ansible.builtin.systemd_service:
+        name: forgejo-app.service
+        state: started
+
+    - name: Apply Forgejo container configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for Forgejo to become available
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/
+        status_code:
+          - 200
+          - 302
+      register: forgejo_health
+      retries: 60
+      delay: 5
+      until: (forgejo_health.status | default(0)) in [200, 302]
+      changed_when: false
+
+    - name: Show the Forgejo URL
+      ansible.builtin.debug:
+        msg:
+          - "Forgejo is available at http://{{ ansible_host }}:3000/"
+          - "Admin username: {{ forgejo_admin_username }}"
+          - "The generated admin password is stored at {{ forgejo_admin_password_file }} with mode 0600."
+
+    - name: Check whether the Forgejo administrator already exists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:3000/api/v1/users/{{ forgejo_admin_username }}"
+        method: GET
+        status_code:
+          - 200
+          - 404
+        return_content: true
+      register: forgejo_admin_user_check
+      changed_when: false
+
+    - name: Ensure an existing Forgejo administrator is actually an administrator
+      ansible.builtin.assert:
+        that:
+          - forgejo_admin_user_check.json.is_admin | bool
+        fail_msg: The configured Forgejo account exists but is not an administrator.
+      when: forgejo_admin_user_check.status == 200
+
+    - name: Require the managed password for an existing administrator
+      ansible.builtin.assert:
+        that:
+          - forgejo_admin_password_stat.stat.exists
+        fail_msg: >-
+          The Forgejo administrator already exists but its managed password file
+          is missing. Restore the password file or choose another admin username.
+      when: forgejo_admin_user_check.status == 200
+
+    - name: Read the generated Forgejo administrator password
+      ansible.builtin.slurp:
+        src: "{{ forgejo_admin_password_file }}"
+      register: forgejo_admin_password_contents
+      no_log: true
+      when: forgejo_admin_user_check.status == 404
+
+    - name: Create the Forgejo administrator account
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - --user
+          - "0"
+          - forgejo
+          - forgejo
+          - admin
+          - user
+          - create
+          - --username
+          - "{{ forgejo_admin_username }}"
+          - --password
+          - "{{ forgejo_admin_password_contents.content | b64decode | trim }}"
+          - --email
+          - "{{ forgejo_admin_email }}"
+          - --admin
+          - --must-change-password=false
+      no_log: true
+      when: forgejo_admin_user_check.status == 404
+
+    - name: Generate a scoped Forgejo API token
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - --user
+          - "0"
+          - forgejo
+          - forgejo
+          - admin
+          - user
+          - generate-access-token
+          - --username
+          - "{{ forgejo_admin_username }}"
+          - --token-name
+          - ansible-bootstrap
+          - --raw
+          - --scopes
+          - read:user,read:repository,write:repository
+      register: forgejo_admin_token_generated
+      changed_when: false
+      no_log: true
+      when: not forgejo_admin_token_stat.stat.exists
+
+    - name: Store the Forgejo API token
+      ansible.builtin.copy:
+        dest: "{{ forgejo_admin_token_file }}"
+        content: "{{ forgejo_admin_token_generated.stdout | trim }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: not forgejo_admin_token_stat.stat.exists
+
+    - name: Read the Forgejo API token
+      ansible.builtin.slurp:
+        src: "{{ forgejo_admin_token_file }}"
+      register: forgejo_admin_token_contents
+      no_log: true
+
+    - name: Verify the Forgejo API token belongs to the managed administrator
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/v1/user
+        method: GET
+        headers:
+          Authorization: "token {{ forgejo_admin_token_contents.content | b64decode | trim }}"
+          Accept: application/json
+        status_code: 200
+        return_content: true
+      register: forgejo_authenticated_user
+      no_log: true
+      changed_when: false
+
+    - name: Ensure the Forgejo API token belongs to the managed administrator
+      ansible.builtin.assert:
+        that:
+          - forgejo_authenticated_user.json.login == forgejo_admin_username
+        fail_msg: The stored Forgejo API token does not belong to the managed administrator.
+      no_log: true
+
+    - name: Generate the offline runner secret with Forgejo
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - --user
+          - "0"
+          - forgejo
+          - forgejo
+          - forgejo-cli
+          - actions
+          - generate-secret
+      register: forgejo_runner_secret_generated
+      changed_when: false
+      no_log: true
+      when: not forgejo_runner_secret_stat.stat.exists
+
+    - name: Store the Forgejo-generated runner secret
+      ansible.builtin.copy:
+        dest: "{{ forgejo_runner_secret_file }}"
+        content: "{{ forgejo_runner_secret_generated.stdout | trim }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: not forgejo_runner_secret_stat.stat.exists
+
+    - name: Check whether the infrastructure repository already exists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:3000/api/v1/repos/{{ forgejo_admin_username }}/{{ forgejo_repository_name }}"
+        method: GET
+        headers:
+          Authorization: "token {{ forgejo_admin_token_contents.content | b64decode | trim }}"
+          Accept: application/json
+        status_code:
+          - 200
+          - 404
+        return_content: true
+      register: forgejo_repository_check
+      no_log: true
+
+    - name: Create the private infrastructure repository
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/v1/user/repos
+        method: POST
+        headers:
+          Authorization: "token {{ forgejo_admin_token_contents.content | b64decode | trim }}"
+          Accept: application/json
+        body_format: json
+        body:
+          name: "{{ forgejo_repository_name }}"
+          description: Infrastructure automation
+          private: true
+          auto_init: true
+        status_code: 201
+        return_content: true
+      no_log: true
+      when: forgejo_repository_check.status == 404
+
+    - name: Register the repository-scoped runner offline
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - --user
+          - "0"
+          - forgejo
+          - forgejo
+          - forgejo-cli
+          - actions
+          - register
+          - --name
+          - forgejo-runner
+          - --scope
+          - "{{ forgejo_admin_username }}/{{ forgejo_repository_name }}"
+          - --secret-file
+          - /run/forgejo-runner/secret
+      register: forgejo_runner_registration
+      changed_when: false
+      no_log: true
+
+    - name: Ensure runner registration returned a UUID
+      ansible.builtin.assert:
+        that:
+          - forgejo_runner_registration.stdout | regex_search('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+        fail_msg: Forgejo's offline runner registration did not return a UUID.
+      no_log: true
+
+    - name: Store the Forgejo runner UUID
+      ansible.builtin.copy:
+        dest: "{{ forgejo_runner_uuid_file }}"
+        content: "{{ forgejo_runner_registration.stdout | regex_search('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}') }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+  handlers:
+    - name: Restart Forgejo database
+      ansible.builtin.systemd_service:
+        name: forgejo-db.service
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart Forgejo application
+      ansible.builtin.systemd_service:
+        name: forgejo-app.service
+        state: restarted
+        daemon_reload: true
+
+- ansible.builtin.import_playbook: setup-forgejo-runner.yml

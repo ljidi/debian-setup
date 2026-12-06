@@ -1,0 +1,319 @@
+---
+- ansible.builtin.import_playbook: discover-debian-podman-vm.yml
+
+- name: Install and register the Forgejo runner
+  hosts: debian_podman_vm
+  become: true
+  gather_facts: false
+
+  vars:
+    forgejo_runner_version: 13.0.0
+    forgejo_runner_user: forgejo-runner
+    forgejo_runner_home: /var/lib/forgejo-runner
+    forgejo_runner_config: /etc/forgejo-runner/config.yml
+    forgejo_runner_service: /etc/systemd/system/forgejo-runner.service
+    forgejo_runner_image: localhost/forgejo-ansible:trixie
+    forgejo_runner_signing_fingerprint: EB114F5E6C0DC2BCDD183550A4B61A2DC5923710
+
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 1800
+
+    - name: Gather VM facts
+      ansible.builtin.setup:
+
+    - name: Read the offline runner UUID
+      ansible.builtin.slurp:
+        src: /etc/forgejo/runner-uuid
+      register: forgejo_runner_uuid_contents
+      no_log: true
+
+    - name: Read the offline runner secret
+      ansible.builtin.slurp:
+        src: /var/lib/forgejo/runner-bootstrap/secret
+      register: forgejo_runner_token_contents
+      no_log: true
+
+    - name: Require offline runner credentials
+      ansible.builtin.assert:
+        that:
+          - forgejo_runner_uuid_contents.content | b64decode | trim is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+          - forgejo_runner_token_contents.content | b64decode | trim is match('^[0-9a-f]{40}$')
+        fail_msg: Forgejo offline runner registration credentials are missing or invalid.
+      no_log: true
+
+    - name: Install Forgejo runner and rootless Podman prerequisites
+      ansible.builtin.apt:
+        name:
+          - ansible
+          - ca-certificates
+          - curl
+          - fuse-overlayfs
+          - git
+          - gnupg
+          - podman
+          - slirp4netns
+          - uidmap
+          - dbus-user-session
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the Forgejo runner account
+      ansible.builtin.user:
+        name: "{{ forgejo_runner_user }}"
+        home: "{{ forgejo_runner_home }}"
+        create_home: true
+        shell: /bin/bash
+        system: false
+        state: present
+      register: forgejo_runner_account
+
+    - name: Check for a subordinate UID range
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -E
+          - "^{{ forgejo_runner_user }}:"
+          - /etc/subuid
+      register: forgejo_runner_subuid
+      changed_when: false
+      failed_when: false
+
+    - name: Check for a subordinate GID range
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -E
+          - "^{{ forgejo_runner_user }}:"
+          - /etc/subgid
+      register: forgejo_runner_subgid
+      changed_when: false
+      failed_when: false
+
+    - name: Require subordinate ID ranges for rootless Podman
+      ansible.builtin.assert:
+        that:
+          - forgejo_runner_subuid.rc == 0
+          - forgejo_runner_subgid.rc == 0
+        fail_msg: The Forgejo runner account needs subordinate UID and GID ranges for rootless Podman.
+
+    - name: Enable the Forgejo runner user manager at boot
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - enable-linger
+          - "{{ forgejo_runner_user }}"
+      changed_when: false
+
+    - name: Enable the rootless Podman API socket
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - -M
+          - "{{ forgejo_runner_user }}@"
+          - enable
+          - --now
+          - podman.socket
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ forgejo_runner_account.uid }}"
+      changed_when: false
+
+    - name: Wait for the rootless Podman API socket
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ forgejo_runner_account.uid }}/podman/podman.sock"
+        state: present
+        timeout: 60
+
+    - name: Create the Forgejo runner image build directory
+      ansible.builtin.file:
+        path: "{{ forgejo_runner_home }}/image"
+        state: directory
+        owner: "{{ forgejo_runner_user }}"
+        group: "{{ forgejo_runner_user }}"
+        mode: "0750"
+
+    - name: Copy the Ansible job image definition
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/runner-ansible.Containerfile"
+        dest: "{{ forgejo_runner_home }}/image/Containerfile"
+        owner: "{{ forgejo_runner_user }}"
+        group: "{{ forgejo_runner_user }}"
+        mode: "0644"
+
+    - name: Build the rootless Ansible job image
+      ansible.builtin.command:
+        argv:
+          - podman
+          - build
+          - --tag
+          - "{{ forgejo_runner_image }}"
+          - --file
+          - "{{ forgejo_runner_home }}/image/Containerfile"
+          - "{{ forgejo_runner_home }}/image"
+      become_user: "{{ forgejo_runner_user }}"
+      environment:
+        HOME: "{{ forgejo_runner_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ forgejo_runner_account.uid }}"
+
+    - name: Create the Forgejo runner configuration directory
+      ansible.builtin.file:
+        path: /etc/forgejo-runner
+        state: directory
+        owner: root
+        group: "{{ forgejo_runner_user }}"
+        mode: "0750"
+
+    - name: Configure the Forgejo runner
+      ansible.builtin.copy:
+        dest: "{{ forgejo_runner_config }}"
+        content: |
+          log:
+            level: info
+          runner:
+            file: {{ forgejo_runner_home }}/.runner
+            capacity: 1
+            timeout: 3h
+            labels:
+              - debian-ansible:docker://{{ forgejo_runner_image }}
+          container:
+            docker_host: unix:///run/user/{{ forgejo_runner_account.uid }}/podman/podman.sock
+            force_pull: false
+            privileged: false
+          server:
+            connections:
+              forgejo:
+                url: http://{{ ansible_host }}:3000/
+                uuid: {{ forgejo_runner_uuid_contents.content | b64decode | trim | to_json }}
+                token: {{ forgejo_runner_token_contents.content | b64decode | trim | to_json }}
+        owner: root
+        group: "{{ forgejo_runner_user }}"
+        mode: "0640"
+      no_log: true
+      notify: Restart Forgejo runner
+
+    - name: Install the Forgejo runner systemd service
+      ansible.builtin.copy:
+        dest: "{{ forgejo_runner_service }}"
+        content: |
+          [Unit]
+          Description=Forgejo Actions runner
+          After=network-online.target
+          After=user@{{ forgejo_runner_account.uid }}.service
+          Wants=network-online.target
+          Requires=user@{{ forgejo_runner_account.uid }}.service
+
+          [Service]
+          User={{ forgejo_runner_user }}
+          Group={{ forgejo_runner_user }}
+          Environment=HOME={{ forgejo_runner_home }}
+          Environment=XDG_RUNTIME_DIR=/run/user/{{ forgejo_runner_account.uid }}
+          ExecStart=/usr/local/bin/forgejo-runner daemon --config {{ forgejo_runner_config }}
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Forgejo runner
+
+    - name: Create a temporary GnuPG home
+      ansible.builtin.file:
+        path: /var/tmp/forgejo-runner-gnupg
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Download the Forgejo runner release binary
+      ansible.builtin.get_url:
+        url: "https://code.forgejo.org/forgejo/runner/releases/download/v{{ forgejo_runner_version }}/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+        dest: "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Download the Forgejo runner release signature
+      ansible.builtin.get_url:
+        url: "https://code.forgejo.org/forgejo/runner/releases/download/v{{ forgejo_runner_version }}/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64.asc"
+        dest: "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64.asc"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Import the pinned Forgejo release signing key
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - /var/tmp/forgejo-runner-gnupg
+          - --keyserver
+          - hkps://keys.openpgp.org
+          - --recv-keys
+          - "{{ forgejo_runner_signing_fingerprint }}"
+      changed_when: false
+
+    - name: Verify the Forgejo runner release signature
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - /var/tmp/forgejo-runner-gnupg
+          - --verify
+          - "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64.asc"
+          - "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+      changed_when: false
+
+    - name: Install the verified Forgejo runner binary
+      ansible.builtin.copy:
+        src: "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+        dest: /usr/local/bin/forgejo-runner
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart Forgejo runner
+
+    - name: Remove temporary Forgejo runner verification files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /var/tmp/forgejo-runner-gnupg
+        - "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+        - "/var/tmp/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64.asc"
+
+    - name: Start the Forgejo runner service
+      ansible.builtin.systemd_service:
+        name: forgejo-runner.service
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Apply Forgejo runner configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify the Forgejo runner service is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - forgejo-runner.service
+      register: forgejo_runner_service_status
+      retries: 12
+      delay: 5
+      until: forgejo_runner_service_status.rc == 0
+      changed_when: false
+
+  handlers:
+    - name: Restart Forgejo runner
+      ansible.builtin.systemd_service:
+        name: forgejo-runner.service
+        state: restarted
+        daemon_reload: true

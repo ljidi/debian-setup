@@ -1,0 +1,35 @@
+---
+- name: Fetch the Debian cloud image to this machine
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    debian_cloud_image_base_url: https://cloud.debian.org/images/cloud/trixie/latest
+    debian_cloud_image_name: debian-13-genericcloud-amd64.qcow2
+    debian_cloud_image_directory: /var/lib/libvirt/images
+
+  tasks:
+    - name: Ensure the host is Debian-based
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: This playbook supports Debian-based systems only.
+
+    - name: Ensure the libvirt image directory exists
+      ansible.builtin.file:
+        path: "{{ debian_cloud_image_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0711"
+
+    - name: Download the Debian cloud image
+      ansible.builtin.get_url:
+        url: "{{ debian_cloud_image_base_url }}/{{ debian_cloud_image_name }}"
+        dest: "{{ debian_cloud_image_directory }}/{{ debian_cloud_image_name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        checksum: "sha512:{{ debian_cloud_image_base_url }}/SHA512SUMS"

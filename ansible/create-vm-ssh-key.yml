@@ -1,0 +1,67 @@
+---
+- name: Create the local SSH keypair for the Debian VM
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+
+  vars:
+    vm_ssh_key_path: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman"
+
+  tasks:
+    - name: Require a local home directory
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'HOME') | length > 0
+        fail_msg: Could not determine the local user's home directory.
+
+    - name: Create the local SSH directory
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'HOME') }}/.ssh"
+        state: directory
+        mode: "0700"
+
+    - name: Check whether the private key exists
+      ansible.builtin.stat:
+        path: "{{ vm_ssh_key_path }}"
+      register: vm_private_key
+
+    - name: Check whether the public key exists
+      ansible.builtin.stat:
+        path: "{{ vm_ssh_key_path }}.pub"
+      register: vm_public_key
+
+    - name: Ensure the keypair is either fully present or absent
+      ansible.builtin.assert:
+        that:
+          - vm_private_key.stat.exists == vm_public_key.stat.exists
+        fail_msg: >-
+          Only one file of the SSH keypair exists. Restore its matching partner
+          or remove the remaining file before continuing.
+
+    - name: Generate an Ed25519 SSH keypair if one does not already exist
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -q
+          - -t
+          - ed25519
+          - -N
+          - ""
+          - -C
+          - debian-podman
+          - -f
+          - "{{ vm_ssh_key_path }}"
+        creates: "{{ vm_ssh_key_path }}"
+
+    - name: Restrict access to the private key
+      ansible.builtin.file:
+        path: "{{ vm_ssh_key_path }}"
+        state: file
+        mode: "0600"
+
+    - name: Set public key permissions
+      ansible.builtin.file:
+        path: "{{ vm_ssh_key_path }}.pub"
+        state: file
+        mode: "0644"

@@ -1,0 +1,110 @@
+# Local virtualization setup
+
+## Run the complete setup
+
+From the repository root, run:
+
+```sh
+bash scripts/setup.sh
+```
+
+To bootstrap from GitHub instead, run
+`curl --fail --location https://raw.githubusercontent.com/ljidi/debian-setup/main/scripts/remote-setup.sh | bash`.
+The script installs its download prerequisites with `apt-get`, fetches the
+latest `main` archive, marks the scripts executable, and runs `setup.sh`.
+
+The script installs Ansible, then runs the top-level VM playbook. That playbook
+installs virtualization, fetches the Debian image, creates the SSH key and VM,
+deploys Forgejo and PostgreSQL, and configures the Forgejo runner in order.
+Ansible prompts for the privilege-escalation password when needed. On success,
+the script prints the Forgejo URL and generated admin credentials.
+
+`install-virtualization.yml` installs QEMU/KVM and libvirt packages on the
+machine where Ansible is run. It uses Ansible's local connection and does not
+connect to another host over SSH.
+
+## Prerequisites
+
+- Debian or a Debian-based distribution
+- Ansible installed on the local machine (see [`scripts/install-ansible.sh`](../scripts/install-ansible.sh))
+- Hardware virtualization support enabled in firmware for KVM acceleration
+
+Run the playbook from the repository root:
+
+```sh
+ansible-playbook -i localhost, -c local ansible/install-virtualization.yml --ask-become-pass
+```
+
+The playbook uses privilege escalation to install system packages. Omit
+`--ask-become-pass` if privilege escalation is already configured for your
+account.
+
+## Fetch the Debian cloud image
+
+`fetch-debian-cloud-image.yml` downloads the latest Debian 13 (Trixie)
+genericcloud amd64 QCOW2 image to `/var/lib/libvirt/images/`. The download is
+verified against Debian's published SHA-512 checksums. The target directory is
+created if needed.
+
+Run it from the repository root:
+
+```sh
+ansible-playbook -i localhost, -c local ansible/fetch-debian-cloud-image.yml --ask-become-pass
+```
+
+As with the installation playbook, omit `--ask-become-pass` when privilege
+escalation is already configured for your account.
+
+## Create a Debian VM with Podman and Forgejo
+
+`create-debian-podman-vm.yml` installs the virtualization prerequisites,
+fetches the Debian 13 cloud image, and creates and starts a local libvirt VM.
+The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. It installs Podman and
+Ansible, then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
+persistent data. It creates a `forgejo-admin` administrator, a private
+`infrastructure` repository, and a repository-scoped Forgejo Actions runner.
+It uses Forgejo's CLI to create a scoped API token and register the runner
+offline, then configures the runner with rootless Podman. Generated passwords
+and tokens are kept in root-only files on the VM. The VM uses libvirt's default
+NAT network; Forgejo's web interface is available from the host machine, but
+is not exposed directly to the LAN.
+
+Run it from the repository root:
+
+```sh
+ansible-playbook -i localhost, ansible/create-debian-podman-vm.yml --ask-become-pass
+```
+
+Do not pass `-c local` for this combined playbook: it also manages the VM over
+SSH. Its local plays explicitly use Ansible's local connection.
+
+The deployment locks Forgejo's web installer and provisions the admin account,
+repository, and runner automatically. The generated admin username is
+`forgejo-admin`; its password is saved in `/etc/forgejo/admin-password` on the
+VM and can be retrieved with `sudo cat /etc/forgejo/admin-password`. The
+API token and runner UUID are stored in root-only files under `/etc/forgejo/`;
+the runner secret is stored at `/var/lib/forgejo/runner-bootstrap/secret`.
+Re-running the playbook reuses these credentials and safely reapplies the
+offline runner registration.
+
+The VM's DHCP address can be found with
+`virsh --connect qemu:///system domifaddr debian-podman --source lease`.
+Connect to the VM as `debian` using
+`ssh -i ~/.ssh/debian-podman debian@<ip-address>`.
+
+The VM playbook creates this keypair automatically if it does not exist. You
+can also create it separately with `create-vm-ssh-key.yml`:
+
+```sh
+ansible-playbook -i localhost, -c local ansible/create-vm-ssh-key.yml
+```
+
+The private key is stored at `~/.ssh/debian-podman` with mode `0600`; it is
+created without a passphrase for automated VM access.
+
+## Forgejo Actions runner
+
+The runner uses rootless Podman and an Ansible-enabled Debian job image. Use
+`runs-on: debian-ansible` in workflows that need Ansible. It is registered only
+for `forgejo-admin/infrastructure`. Forgejo Runner executes workflow code, so
+only add trusted workflows to the repository.

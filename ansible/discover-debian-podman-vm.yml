@@ -1,0 +1,40 @@
+---
+- name: Find the Debian VM on the local libvirt network
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Wait for the VM to receive a DHCP address
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - domifaddr
+          - debian-podman
+          - --source
+          - lease
+      register: vm_address_result
+      changed_when: false
+      failed_when: false
+      until: "'ipv4' in vm_address_result.stdout"
+      retries: 30
+      delay: 10
+
+    - name: Ensure the VM has an IPv4 DHCP address
+      ansible.builtin.assert:
+        that:
+          - (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | length > 0
+        fail_msg: Could not find the Debian VM's IPv4 address in the default libvirt network.
+
+    - name: Add the VM to the in-memory inventory
+      ansible.builtin.add_host:
+        name: debian_podman_vm
+        groups: debian_podman_vm
+        ansible_host: "{{ (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | first }}"
+        ansible_user: debian
+        ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true

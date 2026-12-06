@@ -1,0 +1,25 @@
+---
+- name: Install QEMU, KVM, and libvirt on this machine
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Ensure the host is Debian-based
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: This playbook supports Debian-based systems only.
+
+    - name: Install virtualization packages
+      ansible.builtin.apt:
+        name:
+          - qemu-system-x86
+          - qemu-utils
+          - libvirt-daemon-system
+          - libvirt-clients
+          - virtinst
+        state: present
+        update_cache: true
+        cache_valid_time: 3600

@@ -1,0 +1,183 @@
+---
+- ansible.builtin.import_playbook: install-virtualization.yml
+- ansible.builtin.import_playbook: fetch-debian-cloud-image.yml
+- ansible.builtin.import_playbook: create-vm-ssh-key.yml
+
+- name: Create a Debian VM with Podman
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    vm_name: debian-podman
+    vm_memory_mib: 4096
+    vm_vcpus: 2
+    vm_disk_size: 80G
+    vm_disk_size_bytes: 85899345920
+    vm_base_image: /var/lib/libvirt/images/debian-13-genericcloud-amd64.qcow2
+    vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
+    vm_cloud_init_file: /var/lib/libvirt/images/debian-podman-user-data.yaml
+    vm_ssh_public_key_path: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman.pub"
+
+  tasks:
+    - name: Get the default libvirt network state
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - net-info
+          - default
+      register: vm_network_info
+      changed_when: false
+
+    - name: Start the default libvirt network
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - net-start
+          - default
+      when: "'Active: yes' not in vm_network_info.stdout"
+
+    - name: Enable the default libvirt network at boot
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - net-autostart
+          - default
+      when: "'Autostart: yes' not in vm_network_info.stdout"
+
+    - name: List existing libvirt guests
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - list
+          - --all
+          - --name
+      register: vm_existing_guests
+      changed_when: false
+
+    - name: Configure cloud-init to install Podman and allow SSH access
+      ansible.builtin.copy:
+        dest: "{{ vm_cloud_init_file }}"
+        content: |
+          #cloud-config
+          package_update: true
+          packages:
+            - podman
+          ssh_authorized_keys:
+            - {{ lookup('ansible.builtin.file', vm_ssh_public_key_path) | trim | to_json }}
+        owner: root
+        group: root
+        mode: "0600"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Check whether the VM disk already exists
+      ansible.builtin.stat:
+        path: "{{ vm_disk_image }}"
+      register: vm_disk_stat
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Copy the Debian cloud image to the VM disk
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - convert
+          - -f
+          - qcow2
+          - -O
+          - qcow2
+          - "{{ vm_base_image }}"
+          - "{{ vm_disk_image }}"
+        creates: "{{ vm_disk_image }}"
+      when:
+        - vm_name not in vm_existing_guests.stdout_lines
+        - not vm_disk_stat.stat.exists
+
+    - name: Read the VM disk virtual size
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - info
+          - --output=json
+          - "{{ vm_disk_image }}"
+      register: vm_disk_info
+      changed_when: false
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Ensure the VM disk is not larger than the requested size
+      ansible.builtin.assert:
+        that:
+          - (vm_disk_info.stdout | from_json)['virtual-size'] | int <= vm_disk_size_bytes
+        fail_msg: The existing VM disk is larger than the requested 80 GiB disk.
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Resize the VM disk to 80 GiB
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - resize
+          - "{{ vm_disk_image }}"
+          - "{{ vm_disk_size }}"
+      when:
+        - vm_name not in vm_existing_guests.stdout_lines
+        - (vm_disk_info.stdout | from_json)['virtual-size'] | int < vm_disk_size_bytes
+
+    - name: Create and start the Debian VM
+      ansible.builtin.command:
+        argv:
+          - virt-install
+          - --connect
+          - qemu:///system
+          - --name
+          - "{{ vm_name }}"
+          - --memory
+          - "{{ vm_memory_mib | string }}"
+          - --vcpus
+          - "{{ vm_vcpus | string }}"
+          - --disk
+          - "path={{ vm_disk_image }},format=qcow2,bus=virtio"
+          - --network
+          - network=default,model=virtio
+          - --os-variant
+          - debian13
+          - --import
+          - --cloud-init
+          - "user-data={{ vm_cloud_init_file }}"
+          - --graphics
+          - none
+          - --noautoconsole
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Read the existing VM state
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - domstate
+          - "{{ vm_name }}"
+      register: vm_domain_state
+      changed_when: false
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Start the Debian VM if it is stopped
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - start
+          - "{{ vm_name }}"
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - vm_domain_state.stdout | trim != "running"
+
+- ansible.builtin.import_playbook: deploy-forgejo.yml
