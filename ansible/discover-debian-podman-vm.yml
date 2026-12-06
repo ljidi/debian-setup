@@ -27,7 +27,10 @@
       ansible.builtin.assert:
         that:
           - (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | length > 0
-        fail_msg: Could not find the Debian VM's IPv4 address in the default libvirt network.
+        fail_msg: >-
+          Could not find the Debian VM's IPv4 address in the default libvirt
+          network. Last virsh output: {{ vm_address_result.stdout | default('') }}
+          {{ vm_address_result.stderr | default('') }}
 
     - name: Add the VM to the in-memory inventory
       ansible.builtin.add_host:

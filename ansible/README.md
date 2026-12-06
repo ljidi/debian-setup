@@ -62,6 +62,10 @@ escalation is already configured for your account.
 `create-debian-podman-vm.yml` installs the virtualization prerequisites,
 fetches the Debian 13 cloud image, and creates and starts a local libvirt VM.
 Cloud-init explicitly configures DHCP for the VM's network interface.
+It uses cloud-init network format v1 for compatibility with Debian's ENI
+renderer and assigns a stable MAC address so the interface configuration
+matches the VM's network device. Recreate an existing VM with a different MAC
+to apply the updated first-boot network configuration.
 The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. It installs Podman and
 Ansible, then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
 persistent data. It creates a `forgejo-admin` administrator, a private
