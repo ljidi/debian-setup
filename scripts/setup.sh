@@ -8,6 +8,10 @@ VM_USER="debian"
 ADMIN_USER="forgejo-admin"
 SSH_KEY="${HOME}/.ssh/debian-podman"
 
+if (( EUID != 0 )); then
+  sudo -v
+fi
+
 cd "$PROJECT_ROOT"
 
 printf '%s\n' "Installing Ansible..."
@@ -16,8 +20,7 @@ bash "$SCRIPT_DIR/install-ansible.sh"
 printf '%s\n' "Provisioning the local VM, Forgejo, and runner..."
 ansible-playbook \
   -i localhost, \
-  ansible/create-debian-podman-vm.yml \
-  --ask-become-pass
+  ansible/create-debian-podman-vm.yml
 
 if [[ ! -r "$SSH_KEY" ]]; then
   printf 'The VM SSH key is not readable: %s\n' "$SSH_KEY" >&2

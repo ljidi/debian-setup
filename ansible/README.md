@@ -13,10 +13,10 @@ To bootstrap from GitHub instead, run
 The script installs its download prerequisites with `apt-get`, fetches the
 latest `main` archive, marks the scripts executable, and runs `setup.sh`.
 
-The script installs Ansible, then runs the top-level VM playbook. That playbook
-installs virtualization, fetches the Debian image, creates the SSH key and VM,
-deploys Forgejo and PostgreSQL, and configures the Forgejo runner in order.
-Ansible prompts for the privilege-escalation password when needed. On success,
+The script installs Ansible, authenticates sudo once, then runs the top-level
+VM playbook without an Ansible become-password prompt. That playbook installs
+virtualization, fetches the Debian image, creates the SSH key and VM, deploys
+Forgejo and PostgreSQL, and configures the Forgejo runner in order. On success,
 the script prints the Forgejo URL and generated admin credentials.
 
 `install-virtualization.yml` installs QEMU/KVM and libvirt packages on the
@@ -59,6 +59,7 @@ escalation is already configured for your account.
 
 `create-debian-podman-vm.yml` installs the virtualization prerequisites,
 fetches the Debian 13 cloud image, and creates and starts a local libvirt VM.
+Cloud-init explicitly configures DHCP for the VM's network interface.
 The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. It installs Podman and
 Ansible, then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
 persistent data. It creates a `forgejo-admin` administrator, a private

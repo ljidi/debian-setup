@@ -18,6 +18,7 @@
     vm_base_image: /var/lib/libvirt/images/debian-13-genericcloud-amd64.qcow2
     vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
     vm_cloud_init_file: /var/lib/libvirt/images/debian-podman-user-data.yaml
+    vm_cloud_init_network_file: /var/lib/libvirt/images/debian-podman-network-config.yaml
     vm_ssh_public_key_path: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman.pub"
 
   tasks:
@@ -74,6 +75,21 @@
             - podman
           ssh_authorized_keys:
             - {{ lookup('ansible.builtin.file', vm_ssh_public_key_path) | trim | to_json }}
+        owner: root
+        group: root
+        mode: "0600"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Configure cloud-init to use DHCP on the VM network interface
+      ansible.builtin.copy:
+        dest: "{{ vm_cloud_init_network_file }}"
+        content: |
+          version: 2
+          ethernets:
+            debian_podman:
+              match:
+                name: "en*"
+              dhcp4: true
         owner: root
         group: root
         mode: "0600"
@@ -150,7 +166,7 @@
           - debian13
           - --import
           - --cloud-init
-          - "user-data={{ vm_cloud_init_file }}"
+          - "user-data={{ vm_cloud_init_file }},network-config={{ vm_cloud_init_network_file }}"
           - --graphics
           - none
           - --noautoconsole
