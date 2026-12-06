@@ -17,8 +17,11 @@
     vm_disk_size_bytes: 85899345920
     vm_base_image: /var/lib/libvirt/images/debian-13-genericcloud-amd64.qcow2
     vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
-    vm_cloud_init_file: /var/lib/libvirt/images/debian-podman-user-data.yaml
-    vm_cloud_init_network_file: /var/lib/libvirt/images/debian-podman-network-config.yaml
+    vm_cloud_init_seed_directory: /var/lib/libvirt/images/debian-podman-cloud-init
+    vm_cloud_init_file: "{{ vm_cloud_init_seed_directory }}/user-data"
+    vm_cloud_init_network_file: "{{ vm_cloud_init_seed_directory }}/network-config"
+    vm_cloud_init_meta_file: "{{ vm_cloud_init_seed_directory }}/meta-data"
+    vm_cloud_init_iso_file: /var/lib/libvirt/boot/debian-podman-cloud-init.iso
     vm_network_mac: "52:54:00:{{ vm_name | hash('sha1') | regex_replace('^(.{2})(.{2})(.{2}).*$', '\\1:\\2:\\3') }}"
     vm_ssh_public_key_path: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman.pub"
 
@@ -89,6 +92,38 @@
           updated network configuration.
       when: vm_name in vm_existing_guests.stdout_lines
 
+    - name: Read the existing VM cloud-init disk
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - domblklist
+          - "{{ vm_name }}"
+          - --details
+      register: vm_block_devices
+      changed_when: false
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Ensure the existing VM uses the generated cloud-init seed
+      ansible.builtin.assert:
+        that:
+          - vm_cloud_init_iso_file in vm_block_devices.stdout
+        fail_msg: >-
+          Existing VM {{ vm_name }} is attached to a different cloud-init
+          seed. Cloud-init configuration is only read at first boot; recreate
+          this VM to use the generated seed at {{ vm_cloud_init_iso_file }}.
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Create the cloud-init seed directory
+      ansible.builtin.file:
+        path: "{{ vm_cloud_init_seed_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
     - name: Configure cloud-init to install Podman and allow SSH access
       ansible.builtin.copy:
         dest: "{{ vm_cloud_init_file }}"
@@ -99,6 +134,17 @@
             - podman
           ssh_authorized_keys:
             - {{ lookup('ansible.builtin.file', vm_ssh_public_key_path) | trim | to_json }}
+        owner: root
+        group: root
+        mode: "0600"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Configure cloud-init instance metadata
+      ansible.builtin.copy:
+        dest: "{{ vm_cloud_init_meta_file }}"
+        content: |
+          instance-id: {{ vm_name }}
+          local-hostname: {{ vm_name }}
         owner: root
         group: root
         mode: "0600"
@@ -118,6 +164,53 @@
         owner: root
         group: root
         mode: "0600"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Ensure the libvirt boot directory exists
+      ansible.builtin.file:
+        path: /var/lib/libvirt/boot
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Create the NoCloud seed ISO
+      ansible.builtin.command:
+        argv:
+          - xorriso
+          - -as
+          - mkisofs
+          - -o
+          - "{{ vm_cloud_init_iso_file }}"
+          - -J
+          - -R
+          - -V
+          - cidata
+          - "{{ vm_cloud_init_seed_directory }}"
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: List files in the NoCloud seed ISO
+      ansible.builtin.command:
+        argv:
+          - xorriso
+          - -indev
+          - "{{ vm_cloud_init_iso_file }}"
+          - -ls
+          - /
+      register: vm_cloud_init_iso_contents
+      changed_when: false
+      when: vm_name not in vm_existing_guests.stdout_lines
+
+    - name: Verify the NoCloud seed contains its required files
+      ansible.builtin.assert:
+        that:
+          - "'user-data' in vm_cloud_init_iso_contents.stdout"
+          - "'meta-data' in vm_cloud_init_iso_contents.stdout"
+          - "'network-config' in vm_cloud_init_iso_contents.stdout"
+        fail_msg: >-
+          The generated cloud-init ISO is missing required NoCloud files.
+          Refusing to create a VM with an empty or incomplete seed.
       when: vm_name not in vm_existing_guests.stdout_lines
 
     - name: Check whether the VM disk already exists
@@ -185,13 +278,13 @@
           - "{{ vm_vcpus | string }}"
           - --disk
           - "path={{ vm_disk_image }},format=qcow2,bus=virtio"
+          - --disk
+          - "path={{ vm_cloud_init_iso_file }},device=cdrom,readonly=on"
           - --network
           - "network=default,model=virtio,mac={{ vm_network_mac }}"
           - --os-variant
           - debian13
           - --import
-          - --cloud-init
-          - "user-data={{ vm_cloud_init_file }},network-config={{ vm_cloud_init_network_file }}"
           - --graphics
           - none
           - --noautoconsole
