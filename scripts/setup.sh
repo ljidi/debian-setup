@@ -8,8 +8,11 @@ VM_USER="debian"
 ADMIN_USER="forgejo-admin"
 SSH_KEY="${HOME}/.ssh/debian-podman"
 
-if (( EUID != 0 )); then
+if (( EUID == 0 )); then
+  ansible_command=(ansible-playbook)
+else
   sudo -v
+  ansible_command=(sudo env "HOME=$HOME" ansible-playbook)
 fi
 
 cd "$PROJECT_ROOT"
@@ -18,7 +21,7 @@ printf '%s\n' "Installing Ansible..."
 bash "$SCRIPT_DIR/install-ansible.sh"
 
 printf '%s\n' "Provisioning the local VM, Forgejo, and runner..."
-ansible-playbook \
+"${ansible_command[@]}" \
   -i localhost, \
   ansible/create-debian-podman-vm.yml
 

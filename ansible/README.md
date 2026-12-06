@@ -13,11 +13,13 @@ To bootstrap from GitHub instead, run
 The script installs its download prerequisites with `apt-get`, fetches the
 latest `main` archive, marks the scripts executable, and runs `setup.sh`.
 
-The script installs Ansible, authenticates sudo once, then runs the top-level
-VM playbook without an Ansible become-password prompt. That playbook installs
-virtualization, fetches the Debian image, creates the SSH key and VM, deploys
-Forgejo and PostgreSQL, and configures the Forgejo runner in order. On success,
-the script prints the Forgejo URL and generated admin credentials.
+The script authenticates sudo once and runs the top-level VM playbook as root,
+preserving the invoking user's home directory so the SSH key is created in the
+right place and remains owned by that user. This avoids an Ansible
+become-password prompt. The playbook installs virtualization, fetches the
+Debian image, creates the SSH key and VM, deploys Forgejo and PostgreSQL, and
+configures the Forgejo runner in order. On success, the script prints the
+Forgejo URL and generated admin credentials.
 
 `install-virtualization.yml` installs QEMU/KVM and libvirt packages on the
 machine where Ansible is run. It uses Ansible's local connection and does not

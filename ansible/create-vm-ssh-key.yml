@@ -7,6 +7,7 @@
 
   vars:
     vm_ssh_key_path: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman"
+    vm_ssh_key_owner: "{{ lookup('env', 'SUDO_USER') | default(lookup('env', 'USER'), true) }}"
 
   tasks:
     - name: Require a local home directory
@@ -19,6 +20,7 @@
       ansible.builtin.file:
         path: "{{ lookup('env', 'HOME') }}/.ssh"
         state: directory
+        owner: "{{ vm_ssh_key_owner }}"
         mode: "0700"
 
     - name: Check whether the private key exists
@@ -58,10 +60,12 @@
       ansible.builtin.file:
         path: "{{ vm_ssh_key_path }}"
         state: file
+        owner: "{{ vm_ssh_key_owner }}"
         mode: "0600"
 
     - name: Set public key permissions
       ansible.builtin.file:
         path: "{{ vm_ssh_key_path }}.pub"
         state: file
+        owner: "{{ vm_ssh_key_owner }}"
         mode: "0644"
