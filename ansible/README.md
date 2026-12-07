@@ -128,6 +128,15 @@ and `~/.ssh/debian-podman` keypair. It leaves the default libvirt network in
 its current state, including whether it is active and set to autostart. It
 only removes the named VM and the specific generated VM files.
 
+To run the rollback from GitHub without a local checkout, use:
+
+```sh
+curl --fail --location https://raw.githubusercontent.com/ljidi/debian-setup/main/scripts/remote-rollback.sh | bash
+```
+
+This downloads the latest `main` archive and invokes `rollback.sh`. Ansible
+must already be installed on the host.
+
 ## Forgejo Actions runner
 
 The runner uses rootless Podman and an Ansible-enabled Debian job image. Use
