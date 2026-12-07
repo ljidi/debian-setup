@@ -151,8 +151,18 @@
           package_update: true
           packages:
             - podman
+            - qemu-guest-agent
           ssh_authorized_keys:
             - {{ lookup('ansible.builtin.file', vm_ssh_public_key_path) | trim | to_json }}
+          bootcmd:
+            - |
+              if ! grep -q 'console=ttyS0' /etc/default/grub; then
+                sed -i 's/^GRUB_CMDLINE_LINUX="/GRUB_CMDLINE_LINUX="console=ttyS0,115200n8 /' /etc/default/grub
+                update-grub
+              fi
+          runcmd:
+            - systemctl enable --now serial-getty@ttyS0.service
+            - systemctl enable --now qemu-guest-agent.service
         owner: root
         group: root
         mode: "0600"
