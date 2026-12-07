@@ -1,0 +1,74 @@
+---
+- name: Remove the Debian Podman VM and its provisioned data
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+
+  vars:
+    vm_name: debian-podman
+    vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
+    vm_cloud_init_seed_directory: /var/lib/libvirt/images/debian-podman-cloud-init
+    vm_cloud_init_iso_file: /var/lib/libvirt/boot/debian-podman-cloud-init.iso
+
+  tasks:
+    - name: List existing libvirt guests
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - list
+          - --all
+          - --name
+      register: vm_existing_guests
+      changed_when: false
+
+    - name: Read the VM state
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - domstate
+          - "{{ vm_name }}"
+      register: vm_domain_state
+      changed_when: false
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Stop the VM
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - destroy
+          - "{{ vm_name }}"
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - vm_domain_state.stdout | trim not in ["shut off", "shutoff"]
+
+    - name: Undefine the VM
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - undefine
+          - "{{ vm_name }}"
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Remove the VM disk
+      ansible.builtin.file:
+        path: "{{ vm_disk_image }}"
+        state: absent
+
+    - name: Remove the cloud-init seed directory
+      ansible.builtin.file:
+        path: "{{ vm_cloud_init_seed_directory }}"
+        state: absent
+
+    - name: Remove the cloud-init seed ISO
+      ansible.builtin.file:
+        path: "{{ vm_cloud_init_iso_file }}"
+        state: absent

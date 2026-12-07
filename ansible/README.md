@@ -110,6 +110,24 @@ ansible-playbook -i localhost, -c local ansible/create-vm-ssh-key.yml
 The private key is stored at `~/.ssh/debian-podman` with mode `0600`; it is
 created without a passphrase for automated VM access.
 
+## Roll back the VM setup
+
+Run the rollback script from any directory:
+
+```sh
+bash scripts/rollback.sh
+```
+
+It stops and undefines the `debian-podman` libvirt VM and removes its VM disk,
+cloud-init seed directory, and seed ISO. This permanently deletes the guest,
+including Forgejo repositories, PostgreSQL data, and runner configuration.
+Back up any guest data you need before running it.
+
+The rollback preserves the host's virtualization packages, Debian cloud image,
+and `~/.ssh/debian-podman` keypair. It leaves the default libvirt network in
+its current state, including whether it is active and set to autostart. It
+only removes the named VM and the specific generated VM files.
+
 ## Forgejo Actions runner
 
 The runner uses rootless Podman and an Ansible-enabled Debian job image. Use

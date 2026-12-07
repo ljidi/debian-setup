@@ -19,7 +19,9 @@
       register: vm_address_result
       changed_when: false
       failed_when: false
-      until: "'ipv4' in vm_address_result.stdout"
+      until: >-
+        (vm_address_result.stdout |
+        regex_findall('([0-9.]+)/')) | length > 0
       retries: 30
       delay: 10
 
