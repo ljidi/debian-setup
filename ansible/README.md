@@ -65,8 +65,9 @@ Cloud-init explicitly configures DHCP for the VM's network interface.
 It uses cloud-init network format v1 for compatibility with Debian's ENI
 renderer and assigns a stable MAC address so the interface configuration
 matches the VM's network device. The playbook assembles the NoCloud seed ISO
-directly with `xorriso`. Recreate an existing VM attached to a different seed
-to apply the updated first-boot configuration.
+directly with `xorriso`. Cloud-init reads this configuration at first boot, so
+recreating an existing VM is required to apply changes. The rollback script
+deletes the VM and its data; back up anything you need before running it.
 The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. It installs Podman and
 Ansible, then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
 persistent data. It creates a `forgejo-admin` administrator, a private
@@ -97,6 +98,11 @@ offline runner registration.
 
 The VM's DHCP address can be found with
 `virsh --connect qemu:///system domifaddr debian-podman --source lease`.
+The playbook waits up to five minutes for this lease. If it times out, check
+that the VM is running with
+`virsh --connect qemu:///system domstate debian-podman`, then inspect its
+interface with `virsh --connect qemu:///system domiflist debian-podman` and
+its lease with the `domifaddr` command above.
 Connect to the VM as `debian` using
 `ssh -i ~/.ssh/debian-podman debian@<ip-address>`.
 

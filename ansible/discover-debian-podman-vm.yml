@@ -20,6 +20,7 @@
       changed_when: false
       failed_when: false
       until: >-
+        vm_address_result.rc != 0 or
         (vm_address_result.stdout |
         regex_findall('([0-9.]+)/')) | length > 0
       retries: 30
@@ -28,10 +29,12 @@
     - name: Ensure the VM has an IPv4 DHCP address
       ansible.builtin.assert:
         that:
+          - vm_address_result.rc == 0
           - (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | length > 0
         fail_msg: >-
           Could not find the Debian VM's IPv4 address in the default libvirt
-          network. Last virsh output: {{ vm_address_result.stdout | default('') }}
+          network. virsh exit code: {{ vm_address_result.rc }}.
+          Last virsh output: {{ vm_address_result.stdout | default('') }}
           {{ vm_address_result.stderr | default('') }}
 
     - name: Add the VM to the in-memory inventory
