@@ -142,14 +142,13 @@ Re-running the playbook reuses these credentials and safely reapplies the
 offline runner registration.
 
 The VM's DHCP address can be found with
-`virsh --connect qemu:///system domifaddr debian-podman --source lease`.
-When the lease table contains stale addresses from an earlier VM, setup uses
-only addresses associated with the current VM interface. The playbook waits up
-to five minutes for this address. If it times out, check that the VM is running
-with
+`virsh --connect qemu:///system net-dhcp-leases default`. When the lease table
+contains stale addresses from an earlier VM, setup matches the lease to the
+current VM's interface MAC and hostname. The playbook waits up to five minutes
+for this address. If it times out, check that the VM is running with
 `virsh --connect qemu:///system domstate debian-podman`, then inspect its
 interface with `virsh --connect qemu:///system domiflist debian-podman` and
-its lease with the `domifaddr` command above.
+its lease with the `net-dhcp-leases` command above.
 Connect to the VM as `debian` using
 `ssh -i ~/.ssh/debian-podman debian@<ip-address>`.
 The guest is created with a VNC graphics console; on a graphical libvirt host,

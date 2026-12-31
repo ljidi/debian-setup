@@ -6,46 +6,73 @@
   gather_facts: false
 
   vars:
-    vm_ipv4_address_regex: '(?m)^\s*\S+\s+[0-9a-fA-F:]{17}\s+ipv4\s+([0-9.]+)/'
+    vm_name: debian-podman
+    vm_interface_mac_regex: '(?m)^\s*\S+\s+\S+\s+\S+\s+\S+\s+([0-9a-fA-F:]{17})\s*$'
 
   tasks:
-    - name: Wait for the VM interface to receive a DHCP address
+    - name: Read the VM network interface
       ansible.builtin.command:
         argv:
           - virsh
           - --connect
           - qemu:///system
-          - domifaddr
-          - debian-podman
-          - --source
-          - lease
-      register: vm_address_result
+          - domiflist
+          - "{{ vm_name }}"
+      register: vm_interfaces
+      changed_when: false
+
+    - name: Ensure the VM has a network interface with a MAC address
+      ansible.builtin.assert:
+        that:
+          - (vm_interfaces.stdout | regex_findall(vm_interface_mac_regex)) | length > 0
+        fail_msg: >-
+          Could not find a network interface MAC address for {{ vm_name }}.
+          Last virsh output: {{ vm_interfaces.stdout }}
+
+    - name: Store the VM interface MAC address
+      ansible.builtin.set_fact:
+        vm_interface_mac: "{{ (vm_interfaces.stdout | regex_findall(vm_interface_mac_regex)) | first }}"
+
+    - name: Match DHCP leases to the VM MAC address and hostname
+      ansible.builtin.set_fact:
+        vm_dhcp_lease_regex: >-
+          (?m)^\s*\S+\s+\S+\s+{{ vm_interface_mac }}\s+ipv4\s+([0-9.]+)/[0-9]+\s+{{ vm_name }}(?:\s|$)
+
+    - name: Wait for the VM to receive its DHCP lease
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - net-dhcp-leases
+          - default
+      register: vm_lease_result
       changed_when: false
       failed_when: false
       until: >-
-        vm_address_result.rc != 0 or
-        (vm_address_result.stdout |
-        regex_findall(vm_ipv4_address_regex)) | length > 0
+        vm_lease_result.rc != 0 or
+        (vm_lease_result.stdout |
+        regex_findall(vm_dhcp_lease_regex)) | length > 0
       retries: 30
       delay: 10
 
-    - name: Ensure the VM interface has an IPv4 DHCP address
+    - name: Ensure the VM has an IPv4 DHCP lease
       ansible.builtin.assert:
         that:
-          - vm_address_result.rc == 0
-          - (vm_address_result.stdout | regex_findall(vm_ipv4_address_regex)) | length > 0
+          - vm_lease_result.rc == 0
+          - (vm_lease_result.stdout | regex_findall(vm_dhcp_lease_regex)) | length > 0
         fail_msg: >-
-          Could not find an IPv4 DHCP address attached to the Debian VM's
-          interface in the default libvirt network. virsh exit code:
-          {{ vm_address_result.rc }}.
-          Last virsh output: {{ vm_address_result.stdout | default('') }}
-          {{ vm_address_result.stderr | default('') }}
+          Could not find an IPv4 DHCP lease for {{ vm_name }} with interface
+          MAC {{ vm_interface_mac }} in the default libvirt network.
+          virsh exit code: {{ vm_lease_result.rc }}.
+          Last virsh output: {{ vm_lease_result.stdout | default('') }}
+          {{ vm_lease_result.stderr | default('') }}
 
     - name: Add the VM to the in-memory inventory
       ansible.builtin.add_host:
         name: debian_podman_vm
         groups: debian_podman_vm
-        ansible_host: "{{ (vm_address_result.stdout | regex_findall(vm_ipv4_address_regex)) | first }}"
+        ansible_host: "{{ (vm_lease_result.stdout | regex_findall(vm_dhcp_lease_regex)) | first }}"
         ansible_user: debian
         ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman"
         ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
