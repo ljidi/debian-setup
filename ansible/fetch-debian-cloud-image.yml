@@ -7,7 +7,7 @@
 
   vars:
     debian_cloud_image_base_url: https://cloud.debian.org/images/cloud/trixie/latest
-    debian_cloud_image_name: debian-13-genericcloud-amd64.qcow2
+    debian_cloud_image_name: debian-13-generic-amd64.qcow2
     debian_cloud_image_directory: /var/lib/libvirt/images
 
   tasks:
