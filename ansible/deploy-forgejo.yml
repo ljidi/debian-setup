@@ -176,7 +176,7 @@
         group: root
         mode: "0600"
       no_log: true
-      notify: Restart Forgejo application
+      notify: Restart Forgejo stack
 
     - name: Define the Forgejo Podman pod
       ansible.builtin.copy:
@@ -197,7 +197,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart Forgejo application
+      notify: Restart Forgejo stack
 
     - name: Define the Forgejo PostgreSQL container
       ansible.builtin.copy:
@@ -224,7 +224,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart Forgejo database
+      notify: Restart Forgejo stack
 
     - name: Define the Forgejo application container
       ansible.builtin.copy:
@@ -254,7 +254,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart Forgejo application
+      notify: Restart Forgejo stack
 
     - name: Start the Forgejo pod
       ansible.builtin.systemd_service:
@@ -509,16 +509,26 @@
       no_log: true
 
   handlers:
-    - name: Restart Forgejo database
-      ansible.builtin.systemd_service:
-        name: forgejo-db.service
-        state: restarted
-        daemon_reload: true
+    - name: Restart Forgejo stack
+      block:
+        - name: Reload Forgejo systemd units
+          ansible.builtin.systemd_service:
+            name: forgejo-pod.service
+            daemon_reload: true
 
-    - name: Restart Forgejo application
-      ansible.builtin.systemd_service:
-        name: forgejo-app.service
-        state: restarted
-        daemon_reload: true
+        - name: Restart the Forgejo pod
+          ansible.builtin.systemd_service:
+            name: forgejo-pod.service
+            state: restarted
+
+        - name: Restart the Forgejo PostgreSQL container
+          ansible.builtin.systemd_service:
+            name: forgejo-db.service
+            state: restarted
+
+        - name: Restart the Forgejo application container
+          ansible.builtin.systemd_service:
+            name: forgejo-app.service
+            state: restarted
 
 - ansible.builtin.import_playbook: setup-forgejo-runner.yml
