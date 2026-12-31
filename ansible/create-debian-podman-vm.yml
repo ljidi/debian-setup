@@ -15,7 +15,7 @@
     vm_vcpus: 2
     vm_disk_size: 80G
     vm_disk_size_bytes: 85899345920
-    vm_base_image: /var/lib/libvirt/images/debian-13-genericcloud-amd64.qcow2
+    vm_base_image: /var/lib/libvirt/images/debian-13-generic-amd64.qcow2
     vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
     vm_cloud_init_seed_directory: /var/lib/libvirt/images/debian-podman-cloud-init
     vm_cloud_init_file: "{{ vm_cloud_init_seed_directory }}/user-data"
