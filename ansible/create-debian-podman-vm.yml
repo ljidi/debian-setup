@@ -311,6 +311,8 @@
           - "path={{ vm_cloud_init_iso_file }},device=cdrom,readonly=on"
           - --network
           - "network=default,model=virtio,mac={{ vm_network_mac }}"
+          - --channel
+          - unix,target.type=virtio,name=org.qemu.guest_agent.0
           - --os-variant
           - debian13
           - --import

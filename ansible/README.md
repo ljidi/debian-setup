@@ -141,14 +141,15 @@ the runner secret is stored at `/var/lib/forgejo/runner-bootstrap/secret`.
 Re-running the playbook reuses these credentials and safely reapplies the
 offline runner registration.
 
-The VM's DHCP address can be found with
-`virsh --connect qemu:///system net-dhcp-leases default`. When the lease table
-contains stale addresses from an earlier VM, setup matches the lease to the
-current VM's interface MAC and hostname. The playbook waits up to five minutes
-for this address. If it times out, check that the VM is running with
+The VM's address can be found with
+`virsh --connect qemu:///system domifaddr debian-podman --source agent`.
+Setup waits up to five minutes for the QEMU guest agent to report the address,
+avoiding stale DHCP leases left behind when the VM is recreated. If it times
+out, check that the VM is running with
 `virsh --connect qemu:///system domstate debian-podman`, then inspect its
 interface with `virsh --connect qemu:///system domiflist debian-podman` and
-its lease with the `net-dhcp-leases` command above.
+the guest agent with
+`virsh --connect qemu:///system qemu-agent-command debian-podman '{"execute":"guest-ping"}'`.
 Connect to the VM as `debian` using
 `ssh -i ~/.ssh/debian-podman debian@<ip-address>`.
 The guest is created with a VNC graphics console; on a graphical libvirt host,
