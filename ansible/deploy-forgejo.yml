@@ -20,9 +20,10 @@
     forgejo_repository_name: infrastructure
 
   tasks:
-    - name: Wait for SSH and cloud-init provisioning
+    - name: Wait for SSH
       ansible.builtin.wait_for_connection:
-        timeout: 1800
+        timeout: 180
+      become: false
 
     - name: Wait for cloud-init package installation to finish
       ansible.builtin.command:
