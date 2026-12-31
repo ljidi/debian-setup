@@ -315,7 +315,7 @@
           - debian13
           - --import
           - --graphics
-          - none
+          - vnc
           - --noautoconsole
       when: vm_name not in vm_existing_guests.stdout_lines
 
