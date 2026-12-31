@@ -5,8 +5,11 @@
   become: true
   gather_facts: false
 
+  vars:
+    vm_ipv4_address_regex: '(?m)^\s*\S+\s+[0-9a-fA-F:]{17}\s+ipv4\s+([0-9.]+)/'
+
   tasks:
-    - name: Wait for the VM to receive a DHCP address
+    - name: Wait for the VM interface to receive a DHCP address
       ansible.builtin.command:
         argv:
           - virsh
@@ -22,18 +25,19 @@
       until: >-
         vm_address_result.rc != 0 or
         (vm_address_result.stdout |
-        regex_findall('([0-9.]+)/')) | length > 0
+        regex_findall(vm_ipv4_address_regex)) | length > 0
       retries: 30
       delay: 10
 
-    - name: Ensure the VM has an IPv4 DHCP address
+    - name: Ensure the VM interface has an IPv4 DHCP address
       ansible.builtin.assert:
         that:
           - vm_address_result.rc == 0
-          - (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | length > 0
+          - (vm_address_result.stdout | regex_findall(vm_ipv4_address_regex)) | length > 0
         fail_msg: >-
-          Could not find the Debian VM's IPv4 address in the default libvirt
-          network. virsh exit code: {{ vm_address_result.rc }}.
+          Could not find an IPv4 DHCP address attached to the Debian VM's
+          interface in the default libvirt network. virsh exit code:
+          {{ vm_address_result.rc }}.
           Last virsh output: {{ vm_address_result.stdout | default('') }}
           {{ vm_address_result.stderr | default('') }}
 
@@ -41,7 +45,7 @@
       ansible.builtin.add_host:
         name: debian_podman_vm
         groups: debian_podman_vm
-        ansible_host: "{{ (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | first }}"
+        ansible_host: "{{ (vm_address_result.stdout | regex_findall(vm_ipv4_address_regex)) | first }}"
         ansible_user: debian
         ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/debian-podman"
         ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new

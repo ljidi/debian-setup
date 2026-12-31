@@ -143,8 +143,10 @@ offline runner registration.
 
 The VM's DHCP address can be found with
 `virsh --connect qemu:///system domifaddr debian-podman --source lease`.
-The playbook waits up to five minutes for this lease. If it times out, check
-that the VM is running with
+When the lease table contains stale addresses from an earlier VM, setup uses
+only addresses associated with the current VM interface. The playbook waits up
+to five minutes for this address. If it times out, check that the VM is running
+with
 `virsh --connect qemu:///system domstate debian-podman`, then inspect its
 interface with `virsh --connect qemu:///system domiflist debian-podman` and
 its lease with the `domifaddr` command above.
