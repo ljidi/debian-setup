@@ -160,6 +160,10 @@
                 sed -i 's/^GRUB_CMDLINE_LINUX="/GRUB_CMDLINE_LINUX="console=ttyS0,115200n8 /' /etc/default/grub
                 update-grub
               fi
+            - |
+              if command -v qemu-ga >/dev/null 2>&1; then
+                systemctl start qemu-guest-agent.service
+              fi
           runcmd:
             - systemctl enable --now serial-getty@ttyS0.service
             - systemctl start qemu-guest-agent.service

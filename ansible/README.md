@@ -113,8 +113,8 @@ directly with `xorriso`. Cloud-init reads this configuration at first boot, so
 recreating an existing VM is required to apply changes. The rollback script
 deletes the VM and its data; back up anything you need before running it.
 The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. Cloud-init installs
-Podman and the QEMU guest agent, starts the agent, and enables the serial
-console.
+Podman and the QEMU guest agent, starts the agent on first boot and subsequent
+boots, and enables the serial console.
 Ansible then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
 persistent data. It creates a `forgejo-admin` administrator, a private
 `infrastructure` repository, and a repository-scoped Forgejo Actions runner.
