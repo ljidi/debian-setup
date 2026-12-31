@@ -10,6 +10,7 @@
     vm_disk_image: /var/lib/libvirt/images/debian-podman.qcow2
     vm_cloud_init_seed_directory: /var/lib/libvirt/images/debian-podman-cloud-init
     vm_cloud_init_iso_file: /var/lib/libvirt/boot/debian-podman-cloud-init.iso
+    vm_ssh_known_hosts_file: "{{ lookup('env', 'HOME') }}/.ssh/known_hosts"
 
   tasks:
     - name: List existing libvirt guests
@@ -23,6 +24,66 @@
           - --name
       register: vm_existing_guests
       changed_when: false
+
+    - name: Read the VM DHCP address before removing it
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - --connect
+          - qemu:///system
+          - domifaddr
+          - "{{ vm_name }}"
+          - --source
+          - lease
+      register: vm_address_result
+      changed_when: false
+      failed_when: false
+      when: vm_name in vm_existing_guests.stdout_lines
+
+    - name: Check whether the local SSH known-hosts file exists
+      ansible.builtin.stat:
+        path: "{{ vm_ssh_known_hosts_file }}"
+      register: vm_ssh_known_hosts
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - vm_address_result.rc == 0
+        - (vm_address_result.stdout | regex_findall('([0-9.]+)/')) | length > 0
+
+    - name: Remove the retiring VM's SSH host key
+      ansible.builtin.known_hosts:
+        path: "{{ vm_ssh_known_hosts_file }}"
+        name: "{{ item }}"
+        state: absent
+      loop: "{{ vm_address_result.stdout | default('') | regex_findall('([0-9.]+)/') }}"
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - vm_address_result.rc == 0
+        - vm_ssh_known_hosts.stat.exists | default(false)
+
+    - name: Preserve the SSH known-hosts file owner
+      ansible.builtin.file:
+        path: "{{ vm_ssh_known_hosts_file }}"
+        owner: "{{ vm_ssh_known_hosts.stat.uid }}"
+        group: "{{ vm_ssh_known_hosts.stat.gid }}"
+        mode: "{{ vm_ssh_known_hosts.stat.mode }}"
+        state: file
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - vm_address_result.rc == 0
+        - vm_ssh_known_hosts.stat.exists | default(false)
+
+    - name: Report when the VM DHCP address could not be read
+      ansible.builtin.debug:
+        msg: >-
+          Could not determine the VM DHCP address before rollback. Any stale
+          SSH host key may need to be removed manually from
+          {{ vm_ssh_known_hosts_file }}.
+      when:
+        - vm_name in vm_existing_guests.stdout_lines
+        - >-
+          vm_address_result.rc != 0 or
+          (vm_address_result.stdout | default('') |
+          regex_findall('([0-9.]+)/')) | length == 0
 
     - name: Read the VM state
       ansible.builtin.command:

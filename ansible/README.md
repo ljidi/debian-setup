@@ -179,9 +179,13 @@ including Forgejo repositories, PostgreSQL data, and runner configuration.
 Back up any guest data you need before running it.
 
 The rollback preserves the host's virtualization packages, Debian cloud image,
-and `~/.ssh/debian-podman` keypair. It leaves the default libvirt network in
-its current state, including whether it is active and set to autostart. It
-only removes the named VM and the specific generated VM files.
+and `~/.ssh/debian-podman` keypair. Before removing the VM, it also removes
+that VM's leased IP address from `~/.ssh/known_hosts`, so a replacement VM
+with a new SSH host key can connect without a stale-key conflict. If the VM
+has no readable DHCP lease, the host key may need to be removed manually.
+Rollback leaves the default libvirt network in its current state, including
+whether it is active and set to autostart. It only removes the named VM and
+the specific generated VM files.
 
 To run the rollback from GitHub without a local checkout, use:
 
