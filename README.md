@@ -36,3 +36,8 @@ The `ansible/` directory also contains playbooks for fetching the Debian cloud
 image and creating a Debian VM with Podman, Forgejo, PostgreSQL, a private
 `infrastructure` repository, and a repository-scoped Forgejo runner. See
 [ansible/README.md](./ansible/README.md) for details.
+
+The VM setup can also run inside a Debian virtual machine using nested
+virtualization. For Hyper-V host configuration, resource requirements, and
+networking notes, see the nested virtualization section in
+[ansible/README.md](./ansible/README.md#nested-virtualization-hyper-v).

@@ -25,11 +25,55 @@ Forgejo URL and generated admin credentials.
 machine where Ansible is run. It uses Ansible's local connection and does not
 connect to another host over SSH.
 
+## Nested virtualization (Hyper-V)
+
+The setup can run inside a Debian VM hosted by Hyper-V: Hyper-V runs the Debian
+host VM, and that Debian VM runs the `debian-podman` guest through KVM/libvirt.
+The physical computer must support hardware virtualization, and virtualization
+must be enabled in its firmware.
+
+On the Windows Hyper-V host, shut down the Debian VM. Open PowerShell as
+Administrator, replace `DebianHost` with that VM's Hyper-V name, and expose
+the processor virtualization extensions:
+
+```powershell
+$vmName = "DebianHost"
+Set-VMProcessor -VMName $vmName -ExposeVirtualizationExtensions $true
+Get-VMProcessor -VMName $vmName | Select-Object VMName, ExposeVirtualizationExtensions
+```
+
+Start the Debian VM again. Hyper-V support depends on the processor and host
+version: Intel VT-x/EPT requires Windows 10 or Windows Server 2016 and VM
+configuration version 8.0 or later; AMD Ryzen/EPYC requires Windows 11 or
+Windows Server 2022 and VM configuration version 9.3 or later. See Microsoft's
+[nested virtualization requirements](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/enable-nested-virtualization).
+
+Inside Debian, install and run this project as usual. The setup's inner VM
+uses 2 vCPUs, 4 GiB RAM, and an 80 GiB virtual disk, so allocate sufficient
+CPU, memory, and free storage to the outer Debian VM as well. Verify KVM is
+available after installing the virtualization prerequisites and before
+provisioning:
+
+```sh
+ansible-playbook -i localhost, -c local ansible/install-virtualization.yml --ask-become-pass
+sudo virt-host-validate qemu
+grep -m1 -oE '\b(vmx|svm)\b' /proc/cpuinfo
+ls -l /dev/kvm
+```
+
+The playbook connects the inner guest to libvirt's default NAT network. The
+outer Debian VM needs working outbound network access to download packages
+and images. This NAT setup does not require Hyper-V MAC address spoofing.
+However, the inner guest's IP is on the private libvirt network and is not
+directly reachable from the Windows host or LAN. Use an SSH tunnel or configure
+separate port forwarding/networking if you need to access Forgejo from there.
+
 ## Prerequisites
 
 - Debian or a Debian-based distribution
 - Ansible installed on the local machine (see [`scripts/install-ansible.sh`](../scripts/install-ansible.sh))
-- Hardware virtualization support enabled in firmware for KVM acceleration
+- Hardware virtualization available to Debian for KVM acceleration (enable
+  nested virtualization when Debian itself is a VM; see above)
 
 Run the playbook from the repository root:
 
@@ -44,7 +88,7 @@ account.
 ## Fetch the Debian cloud image
 
 `fetch-debian-cloud-image.yml` downloads the latest Debian 13 (Trixie)
-genericcloud amd64 QCOW2 image to `/var/lib/libvirt/images/`. The download is
+generic amd64 QCOW2 image to `/var/lib/libvirt/images/`. The download is
 verified against Debian's published SHA-512 checksums. The target directory is
 created if needed.
 
@@ -68,8 +112,9 @@ matches the VM's network device. The playbook assembles the NoCloud seed ISO
 directly with `xorriso`. Cloud-init reads this configuration at first boot, so
 recreating an existing VM is required to apply changes. The rollback script
 deletes the VM and its data; back up anything you need before running it.
-The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. It installs Podman and
-Ansible, then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
+The guest has 2 vCPUs, 4 GiB of RAM, and an 80 GiB disk. Cloud-init installs
+Podman and the QEMU guest agent and enables the agent and serial console.
+Ansible then deploys Forgejo 17 and PostgreSQL 17 in a Podman pod with
 persistent data. It creates a `forgejo-admin` administrator, a private
 `infrastructure` repository, and a repository-scoped Forgejo Actions runner.
 It uses Forgejo's CLI to create a scoped API token and register the runner
@@ -105,6 +150,10 @@ interface with `virsh --connect qemu:///system domiflist debian-podman` and
 its lease with the `domifaddr` command above.
 Connect to the VM as `debian` using
 `ssh -i ~/.ssh/debian-podman debian@<ip-address>`.
+The guest is created with a VNC graphics console; on a graphical libvirt host,
+install `virt-viewer` and connect with
+`virt-viewer --connect qemu:///system debian-podman` to inspect its boot
+screen. Keep VNC access restricted to trusted hosts.
 
 The VM playbook creates this keypair automatically if it does not exist. You
 can also create it separately with `create-vm-ssh-key.yml`:
