@@ -162,7 +162,7 @@
               fi
           runcmd:
             - systemctl enable --now serial-getty@ttyS0.service
-            - systemctl enable --now qemu-guest-agent.service
+            - systemctl start qemu-guest-agent.service
         owner: root
         group: root
         mode: "0600"
